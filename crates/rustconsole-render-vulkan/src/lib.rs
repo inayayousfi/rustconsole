@@ -413,8 +413,7 @@ where
             .handle;
         let frame_index = self.frame_index;
         let (command_buffer, image_available, render_finished, fence) = {
-            let frame = &mut self.frames[frame_index];
-            frame.imported = None;
+            let frame = &self.frames[frame_index];
             (
                 frame.command_buffer,
                 frame.image_available,
@@ -427,6 +426,8 @@ where
                 .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(|error| error.to_string())?;
         }
+        // The imported frame's memory must outlive the GPU work that samples it.
+        self.frames[frame_index].imported = None;
         self.release_gui_textures(frame_index)?;
         let prepared_gui = self.prepare_gui(gui)?;
 
@@ -513,8 +514,7 @@ where
             .handle;
         let frame_index = self.frame_index;
         let (command_buffer, descriptor_set, image_available, render_finished, fence) = {
-            let frame = &mut self.frames[frame_index];
-            frame.imported = None;
+            let frame = &self.frames[frame_index];
             (
                 frame.command_buffer,
                 frame.descriptor_set,
@@ -528,6 +528,8 @@ where
                 .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(|error| error.to_string())?;
         }
+        // The imported frame's memory must outlive the GPU work that samples it.
+        self.frames[frame_index].imported = None;
         self.release_gui_textures(frame_index)?;
         let prepared_gui = self.prepare_gui(gui)?;
 
