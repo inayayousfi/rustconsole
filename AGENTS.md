@@ -75,6 +75,7 @@ Platform crates may depend on neutral contracts, neutral mechanisms, and the tec
 - `native/windows-input-driver` is the Windows UMDF virtual mouse and keyboard driver. It is a separate Cargo workspace because its toolchain, build, installation, and runtime boundary differ from the main workspace. Driver implementation belongs here; safe user-mode state and communication belong in `rustconsole-input-windows`.
 - The workspace patch pins the patched `ffmpeg-sys-next` fork at an exact Git revision. Treat that fork as third-party source and keep `THIRD_PARTY.md` synchronized with its local changes and upstream status.
 - `patches/` contains maintained patches applied to external projects. Preserve patch format and upstream context.
+- `vcpkg-ports/` contains vcpkg overlay ports that replace registry ports for the Windows native dependencies. Each is a copy of the registry port at the pinned baseline plus the project's patches; keep the copy identical to that baseline apart from those patches, and record each patch in `THIRD_PARTY.md`.
 - `scripts/` contains repository policy and build checks. In particular, `scripts/check-dependency-direction.mjs` is the executable source of truth for allowed internal dependencies.
 - `docs/` contains focused design or operational documents that are too detailed for this repository map.
 

@@ -1,0 +1,13 @@
+--- a/libavcodec/nvenc.c
++++ b/libavcodec/nvenc.c
+@@ -3010,9 +3010,7 @@
+         }
+ 
+         if (reconfig_bitrate) {
+-            params.resetEncoder = 1;
+-            params.forceIDR = 1;
+-
++            /* NVENC changes the bitrate of a running encoder without a reset or IDR frame. */
+             needs_encode_config = 1;
+             needs_reconfig = 1;
+         }
