@@ -56,6 +56,7 @@ pub mod audio_transport {
 
 pub const VIDEO_BITRATE_BOOTSTRAP: u64 = 1_000_000;
 const STARTUP_TARGET_PERCENT: u128 = 70;
+const PROBE_REACHED_MAXIMUM_PERCENT: u128 = 90;
 const CONGESTION_TARGET_PERCENT: u128 = 75;
 const MILD_CONGESTION_TARGET_PERCENT: u128 = 90;
 const REPEATED_SENDER_CONGESTION_TARGET_PERCENT: u128 = 90;
@@ -228,8 +229,16 @@ impl AdaptiveBitrateController {
         let ceiling = measured_capacity_bits_per_second.min(controller.maximum_bits_per_second);
         controller.provisional_ceiling_bits_per_second = Some(ceiling);
         controller.estimated_capacity_bits_per_second = measured_capacity_bits_per_second;
-        controller.target_bits_per_second =
-            percentage(ceiling, STARTUP_TARGET_PERCENT).max(VIDEO_BITRATE_BOOTSTRAP);
+        // The probe never sends faster than the user's maximum. When it reached that maximum, the
+        // link carried it for the whole measurement, so the stream starts there. Otherwise the
+        // margin covers doubt about a measurement of the link itself.
+        let probe_reached_maximum = u128::from(measured_capacity_bits_per_second) * 100
+            >= u128::from(controller.maximum_bits_per_second) * PROBE_REACHED_MAXIMUM_PERCENT;
+        controller.target_bits_per_second = if probe_reached_maximum {
+            controller.maximum_bits_per_second
+        } else {
+            percentage(ceiling, STARTUP_TARGET_PERCENT).max(VIDEO_BITRATE_BOOTSTRAP)
+        };
         controller.active_probe = Some(ActiveBitrateProbe {
             previous_target_bits_per_second: None,
             target_bits_per_second: controller.target_bits_per_second,
@@ -1249,6 +1258,14 @@ mod tests {
                 cause: VideoBitrateChangeCause::HealthyDelivery,
             })
         );
+    }
+
+    #[test]
+    fn a_probe_that_reaches_the_user_maximum_starts_at_that_maximum() {
+        let controller = AdaptiveBitrateController::from_startup_probe(5_000_000, 4_600_000);
+        assert_eq!(controller.target_bits_per_second(), 5_000_000);
+        let controller = AdaptiveBitrateController::from_startup_probe(5_000_000, 4_000_000);
+        assert_eq!(controller.target_bits_per_second(), 2_800_000);
     }
 
     #[test]
