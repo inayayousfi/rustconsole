@@ -1,8 +1,10 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Frames kept for repair. A player gives up on a frame well before this many frames pass.
-const RECENT_FRAMES: usize = 16;
+/// Frames kept for repair. A player gives up on a frame 16 frames after a newer one arrives, and
+/// the host is a few frames ahead of the player, so this keeps every frame a player can still
+/// ask for.
+const RECENT_FRAMES: usize = 32;
 /// Resends may use this share of the target, so repairs cannot flood a link that is already full.
 const RESEND_TARGET_DIVISOR: u64 = 4;
 /// A low target still needs room to repair one frame, because the encoder has a smallest frame.

@@ -172,8 +172,9 @@ fn parse_header(datagram: &[u8]) -> Result<(Header, &[u8]), VideoDatagramError> 
 /// Frames normally arrive one period apart, so a longer gap means the link went quiet.
 const SILENCE_FRAME_PERIODS: u32 = 2;
 const PARTIAL_FRAMES: usize = 2;
-/// Frames held while a resend is outstanding. It covers the repair time at 120 frames per second.
-const RESEND_PARTIAL_FRAMES: usize = 8;
+/// Frames held while a resend is outstanding. It covers the longest repair wait, 120 ms, at 120
+/// frames per second.
+const RESEND_PARTIAL_FRAMES: usize = 16;
 /// A repair needs one gap, one round trip, and a little scheduling time.
 const RESEND_MINIMUM_BUDGET: Duration = Duration::from_millis(50);
 /// A loss episode often swallows the first repair too, so a held frame waits long enough for a
