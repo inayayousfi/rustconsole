@@ -34,6 +34,14 @@ impl<T: Clone + AsRef<[u8]>> RecentVideoChunks<T> {
         }
     }
 
+    #[must_use]
+    pub fn chunk_count(&self, sequence: u64) -> usize {
+        self.frames
+            .iter()
+            .find(|(held, _)| *held == sequence)
+            .map_or(0, |(_, chunks)| chunks.len())
+    }
+
     pub fn remember(&mut self, sequence: u64, chunks: Vec<T>, now: Instant) {
         self.announcement = chunks
             .last()

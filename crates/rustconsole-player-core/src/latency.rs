@@ -137,7 +137,9 @@ impl IntervalDelay {
     fn take(&mut self) -> Option<LatencyMeasurement> {
         let mut measurement = self.measurement.take()?;
         self.delays.sort_unstable();
-        measurement.typical_delay_micros = self.delays[self.delays.len() / 2];
+        // A wireless stall delays a few frames in a row, under a quarter of a report. A bitrate
+        // the link cannot drain quickly after such a stall delays far more of them.
+        measurement.typical_delay_micros = self.delays[self.delays.len() * 3 / 4];
         self.delays.clear();
         Some(measurement)
     }

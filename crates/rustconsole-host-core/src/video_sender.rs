@@ -12,6 +12,9 @@ use rustconsole_session::video_datagram::{
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// Enough frames to cover every frame a player can still be repairing.
+const REPAIR_REQUESTED_FRAMES: usize = 32;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OutgoingKind {
     /// A chunk the player asked for again, or the announcement of the newest frame.
@@ -37,6 +40,10 @@ pub struct VideoSender<T> {
     recent: RecentVideoChunks<T>,
     bitrate_change_sequence: u64,
     bitrate_change_cause: VideoBitrateChangeCause,
+    sent_chunks: u64,
+    repair_requested_chunks: u64,
+    /// Frames already asked for, so a repeated request is not counted as new loss.
+    repair_requested_frames: VecDeque<u64>,
 }
 
 impl<T: Clone + AsRef<[u8]> + From<Vec<u8>>> VideoSender<T> {
@@ -60,6 +67,9 @@ impl<T: Clone + AsRef<[u8]> + From<Vec<u8>>> VideoSender<T> {
             recent: RecentVideoChunks::new(now),
             bitrate_change_sequence: 0,
             bitrate_change_cause: VideoBitrateChangeCause::Startup,
+            sent_chunks: 0,
+            repair_requested_chunks: 0,
+            repair_requested_frames: VecDeque::new(),
         }
     }
 
@@ -99,6 +109,20 @@ impl<T: Clone + AsRef<[u8]> + From<Vec<u8>>> VideoSender<T> {
     }
 
     pub fn observe_resend_request(&mut self, request: &MissingVideoChunks, now: Instant) {
+        if !self.repair_requested_frames.contains(&request.sequence) {
+            if self.repair_requested_frames.len() == REPAIR_REQUESTED_FRAMES {
+                self.repair_requested_frames.pop_front();
+            }
+            self.repair_requested_frames.push_back(request.sequence);
+            let chunks = if request.chunk_indexes.is_empty() {
+                self.recent.chunk_count(request.sequence)
+            } else {
+                request.chunk_indexes.len()
+            };
+            self.repair_requested_chunks = self
+                .repair_requested_chunks
+                .saturating_add(u64::try_from(chunks).unwrap_or(u64::MAX));
+        }
         self.repairs.extend(self.recent.take(
             request.sequence,
             &request.chunk_indexes,
@@ -124,6 +148,8 @@ impl<T: Clone + AsRef<[u8]> + From<Vec<u8>>> VideoSender<T> {
                 late_chunks: report.late_chunks,
                 assembly_overflows: report.assembly_overflows,
                 incomplete_frames: report.incomplete_frames,
+                sent_chunks: self.sent_chunks,
+                repair_requested_chunks: self.repair_requested_chunks,
             },
             report.latency,
             now,
@@ -173,6 +199,9 @@ impl<T: Clone + AsRef<[u8]> + From<Vec<u8>>> VideoSender<T> {
             .into_iter()
             .map(T::from)
             .collect();
+        self.sent_chunks = self
+            .sent_chunks
+            .saturating_add(u64::try_from(chunks.len()).unwrap_or(u64::MAX));
         self.recent.remember(sequence, chunks.clone(), now);
         self.frame = chunks.into();
         self.frame_started = now;

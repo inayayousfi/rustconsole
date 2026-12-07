@@ -172,6 +172,12 @@ impl HostVideoStreamPolicy {
             self.bitrate
                 .observe_with_recovery(path, delivery, evaluation.allow_increase);
         if let Some(target) = evaluation.reduce_to {
+            // The cut applies to the rate really sent, which is below the target when the picture
+            // needs less.
+            let base = self.bitrate.congestion_base();
+            let target =
+                u64::try_from(u128::from(target) * u128::from(base) / u128::from(previous.max(1)))
+                    .unwrap_or(target);
             let target = target.min(self.bitrate.target_bits_per_second());
             let latency_change = self
                 .bitrate

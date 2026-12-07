@@ -58,6 +58,7 @@ pub const VIDEO_BITRATE_BOOTSTRAP: u64 = 1_000_000;
 const STARTUP_TARGET_PERCENT: u128 = 70;
 const PROBE_REACHED_MAXIMUM_PERCENT: u128 = 90;
 const CONGESTION_TARGET_PERCENT: u128 = 75;
+const CONGESTION_BASE_MINIMUM_PERCENT: u128 = 75;
 const MILD_CONGESTION_TARGET_PERCENT: u128 = 90;
 const REPEATED_SENDER_CONGESTION_TARGET_PERCENT: u128 = 90;
 const SAFE_PATH_PERCENT: u128 = 100;
@@ -97,6 +98,15 @@ const SEVERE_LOST_CHUNKS: u64 = 4;
 /// Loss this heavy cannot be a passing burst, so it acts without waiting for a second report.
 const SUDDEN_RECEIVER_LOSS_PERCENT: u128 = 10;
 const SEVERE_INCOMPLETE_FRAMES: u64 = 2;
+/// Repaired loss below this share of chunks, in thousandths, is too rare to act on.
+const REPAIR_LOSS_MINIMUM_PERMILLE: u64 = 1;
+/// Loss that stays at every bitrate, such as radio noise, is the background. A bitrate too high
+/// for the path loses clearly more than that, so only loss this many times the background counts.
+const REPAIR_LOSS_BACKGROUND_FACTOR: u64 = 2;
+/// The background is the lowest loss over this many reports.
+const REPAIR_LOSS_BACKGROUND_REPORTS: usize = 10;
+/// Loss that stays this many reports after a cut it caused does not depend on the bitrate.
+const REPAIR_LOSS_VERDICT_REPORTS: u8 = 6;
 const CAPACITY_AVERAGE_REPORTS: usize = 2;
 /// A target held this long is not the cause of a later incident, which was a passing network
 /// event. Blaming the held target would lower the limit a little more with every such event.
@@ -127,6 +137,11 @@ pub struct VideoDeliveryReport {
     pub late_chunks: u64,
     pub assembly_overflows: u64,
     pub incomplete_frames: u64,
+    /// Video chunks the host sent, counted by the host.
+    pub sent_chunks: u64,
+    /// Chunks the player asked for again, counted once per frame by the host. The player counts
+    /// only chunks that never arrived, so this is the only view of loss that repair hides.
+    pub repair_requested_chunks: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,6 +184,11 @@ pub struct AdaptiveBitrateController {
     sender_pressure_events_since_report: u8,
     severe_sender_reduction_since_report: bool,
     receiver_loss_in_previous_report: bool,
+    repair_loss_permille: VecDeque<u64>,
+    /// The target before the last cut caused by repaired loss, and the reports since that cut.
+    repair_loss_cut: Option<(u64, u8)>,
+    /// Repaired loss stayed after a cut, so it is ignored below this target.
+    repair_loss_ignored_below: u64,
     media_delay_measured: bool,
     sender_congested_report_streak: u8,
 }
@@ -211,6 +231,9 @@ impl AdaptiveBitrateController {
             sender_pressure_events_since_report: 0,
             severe_sender_reduction_since_report: false,
             receiver_loss_in_previous_report: false,
+            repair_loss_permille: VecDeque::new(),
+            repair_loss_cut: None,
+            repair_loss_ignored_below: 0,
             media_delay_measured: false,
             sender_congested_report_streak: 0,
         }
@@ -245,6 +268,37 @@ impl AdaptiveBitrateController {
             elapsed_micros: 0,
         });
         controller
+    }
+
+    /// The rate a congestion cut starts from. The encoder sends less than its target when the
+    /// picture needs less, and a cut from the unused target would leave the real rate unchanged.
+    #[must_use]
+    pub fn congestion_base(&self) -> u64 {
+        if self.estimated_capacity_bits_per_second == 0 {
+            self.target_bits_per_second
+        } else {
+            // Heavy loss also lowers what arrives, so the base never falls far below the target.
+            self.target_bits_per_second
+                .min(self.estimated_capacity_bits_per_second.max(percentage(
+                    self.target_bits_per_second,
+                    CONGESTION_BASE_MINIMUM_PERCENT,
+                )))
+                .max(VIDEO_BITRATE_BOOTSTRAP)
+        }
+    }
+
+    /// Tells whether this report lost clearly more than the background, even if repair hid it.
+    fn observe_repair_loss(&mut self, sent_chunks: u64, requested_chunks: u64) -> bool {
+        if sent_chunks == 0 {
+            return false;
+        }
+        let permille = requested_chunks.saturating_mul(1_000) / sent_chunks;
+        let background = self.repair_loss_permille.iter().min().copied().unwrap_or(0);
+        if self.repair_loss_permille.len() == REPAIR_LOSS_BACKGROUND_REPORTS {
+            self.repair_loss_permille.pop_front();
+        }
+        self.repair_loss_permille.push_back(permille);
+        permille >= REPAIR_LOSS_MINIMUM_PERMILLE.max(background * REPAIR_LOSS_BACKGROUND_FACTOR + 1)
     }
 
     #[must_use]
@@ -298,6 +352,14 @@ impl AdaptiveBitrateController {
         let assembly_overflows = delivery
             .assembly_overflows
             .saturating_sub(self.previous_delivery.assembly_overflows);
+        let repair_congestion = self.observe_repair_loss(
+            delivery
+                .sent_chunks
+                .saturating_sub(self.previous_delivery.sent_chunks),
+            delivery
+                .repair_requested_chunks
+                .saturating_sub(self.previous_delivery.repair_requested_chunks),
+        );
         let receiver_loss = delivery.lost_chunks > self.previous_delivery.lost_chunks
             || delivery.late_chunks > self.previous_delivery.late_chunks
             || delivery.assembly_overflows > self.previous_delivery.assembly_overflows
@@ -403,20 +465,44 @@ impl AdaptiveBitrateController {
             );
         }
 
-        if receiver_loss || safe_path_capacity < self.target_bits_per_second {
+        let repair_congestion =
+            repair_congestion && self.target_bits_per_second >= self.repair_loss_ignored_below;
+        let only_repair_congestion = repair_congestion
+            && !receiver_loss
+            && safe_path_capacity >= self.target_bits_per_second;
+        if let Some((_, reports)) = &mut self.repair_loss_cut {
+            *reports = reports.saturating_add(1);
+            if *reports > REPAIR_LOSS_VERDICT_REPORTS {
+                self.repair_loss_cut = None;
+            }
+        }
+        if only_repair_congestion
+            && let Some((before, _)) = self.repair_loss_cut
+            && self.degraded_reports + 1 >= DEGRADED_REPORTS_BEFORE_REDUCTION
+        {
+            // The cut did not stop the loss, so the loss is not the bitrate's doing.
+            self.repair_loss_ignored_below = before;
+            self.repair_loss_cut = None;
+            self.degraded_reports = 0;
+            return None;
+        }
+        if receiver_loss || repair_congestion || safe_path_capacity < self.target_bits_per_second {
             self.reset_recovery_wait();
             self.degraded_reports = self.degraded_reports.saturating_add(1);
             if self.degraded_reports < DEGRADED_REPORTS_BEFORE_REDUCTION {
                 return None;
             }
             self.degraded_reports = 0;
+            if only_repair_congestion {
+                self.repair_loss_cut = Some((self.target_bits_per_second, 0));
+            }
             let rollback_target = self.record_active_probe_failure();
             if let Some(target) = rollback_target {
                 return self
                     .rollback_failed_probe(target, VideoBitrateChangeCause::MildDegradation);
             }
             return self.set_target(
-                percentage(self.target_bits_per_second, MILD_CONGESTION_TARGET_PERCENT),
+                percentage(self.congestion_base(), MILD_CONGESTION_TARGET_PERCENT),
                 BitrateChangeReason::Congestion,
                 VideoBitrateChangeCause::MildDegradation,
             );
@@ -437,7 +523,7 @@ impl AdaptiveBitrateController {
                     .rollback_failed_probe(target, VideoBitrateChangeCause::MildDegradation);
             }
             return self.set_target(
-                percentage(self.target_bits_per_second, MILD_CONGESTION_TARGET_PERCENT),
+                percentage(self.congestion_base(), MILD_CONGESTION_TARGET_PERCENT),
                 BitrateChangeReason::Congestion,
                 VideoBitrateChangeCause::MildDegradation,
             );
@@ -1352,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn repeated_mild_receiver_loss_reduces_without_using_unsaturated_goodput() {
+    fn repeated_mild_receiver_loss_cuts_from_the_rate_sent_but_not_far_below_the_target() {
         let mut controller = AdaptiveBitrateController::new(100_000_000);
         let mut report = delivery(1_000_000);
         report.received_chunks = 100;
@@ -1365,7 +1451,8 @@ mod tests {
 
         assert_eq!(change.reason, BitrateChangeReason::Congestion);
         assert_eq!(change.cause, VideoBitrateChangeCause::MildDegradation);
-        assert_eq!(change.target_bits_per_second, 45_000_000);
+        // 16 Mbit/s arrived, below three quarters of the 50 Mbit/s target, so the cut starts there.
+        assert_eq!(change.target_bits_per_second, 33_750_000);
         assert_eq!(controller.estimated_capacity_bits_per_second(), 16_000_000);
     }
 
@@ -1880,6 +1967,77 @@ mod tests {
             controller.observe_with_recovery(path(200_000_000), delivery(60 * 1_250_000), true);
 
         assert_eq!(change.unwrap().target_bits_per_second, 19_992_000);
+    }
+
+    fn repaired(report: u64, requested_per_report: u64) -> VideoDeliveryReport {
+        VideoDeliveryReport {
+            sent_chunks: report * 5_000,
+            repair_requested_chunks: report * requested_per_report,
+            ..delivery(report * 1_250_000)
+        }
+    }
+
+    #[test]
+    fn repeated_repaired_loss_above_the_background_lowers_the_bitrate() {
+        let mut controller = AdaptiveBitrateController::new(100_000_000);
+        controller.target_bits_per_second = 40_000_000;
+        let mut changes = Vec::new();
+        for report in 1..=6 {
+            let requested = if report <= 4 { 0 } else { 15 };
+            changes.push(controller.observe_with_recovery(
+                path(200_000_000),
+                repaired(report, requested),
+                false,
+            ));
+        }
+
+        assert_eq!(changes[4], None);
+        assert_eq!(
+            changes[5].unwrap().cause,
+            VideoBitrateChangeCause::MildDegradation
+        );
+    }
+
+    #[test]
+    fn repaired_loss_that_outlasts_its_cut_is_ignored_below_the_old_target() {
+        let mut controller = AdaptiveBitrateController::new(100_000_000);
+        controller.target_bits_per_second = 40_000_000;
+        let mut cuts = 0;
+        for report in 1..=20 {
+            if controller
+                .observe_with_recovery(path(200_000_000), repaired(report, 15 * report), false)
+                .is_some()
+            {
+                cuts += 1;
+            }
+        }
+
+        assert_eq!(cuts, 1);
+        assert_eq!(controller.target_bits_per_second(), 27_000_000);
+    }
+
+    #[test]
+    fn steady_repaired_loss_at_every_bitrate_is_background() {
+        let mut controller = AdaptiveBitrateController::new(100_000_000);
+        controller.target_bits_per_second = 40_000_000;
+        let mut cumulative = 0;
+        let mut reductions = 0;
+        for report in 1..=20 {
+            // Radio noise of half a percent, never quite steady.
+            cumulative += if report % 3 == 0 { 30 } else { 25 };
+            let delivery = VideoDeliveryReport {
+                repair_requested_chunks: cumulative,
+                ..repaired(report, 0)
+            };
+            if controller
+                .observe_with_recovery(path(200_000_000), delivery, false)
+                .is_some()
+            {
+                reductions += 1;
+            }
+        }
+
+        assert!(reductions <= 1, "{reductions} reductions");
     }
 
     #[test]
