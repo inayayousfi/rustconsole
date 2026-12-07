@@ -3313,6 +3313,7 @@ mod tests {
             assembly_overflows: 4,
             completed_frames: 8,
             incomplete_frames: 1,
+            frame_arrival_bits_per_second: 0,
         });
         overlay.input_round_trip = Some(Duration::from_millis(11));
         let text = overlay.text("Streaming");
