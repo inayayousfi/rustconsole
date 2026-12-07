@@ -182,7 +182,9 @@ impl Recorder {
                 writeln!(
                     frames,
                     "{} {} {} {}",
-                    decoded_at.saturating_duration_since(self.started).as_micros(),
+                    decoded_at
+                        .saturating_duration_since(self.started)
+                        .as_micros(),
                     network,
                     frame.encoded_frame_bytes,
                     u8::from(frame.sequence == 0)

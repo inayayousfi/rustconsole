@@ -2067,7 +2067,9 @@ mod windows {
                             continue;
                         }
                         if !sender.accept_frame(sequence, keyframe) {
-                            development_event(format_args!("frame {sequence} refused, waiting for a keyframe"));
+                            development_event(format_args!(
+                                "frame {sequence} refused, waiting for a keyframe"
+                            ));
                             continue;
                         }
                         if keyframe {

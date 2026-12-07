@@ -1,4 +1,5 @@
 use crate::desktop::attach_input_desktop;
+use crate::video_scaler::VideoScaler;
 use rustconsole_codec_ffmpeg::{
     Av1ColorDescription, Av1D3d11Decoder, Av1EncoderConfiguration, Av1FrameFormat, Av1NvencEncoder,
     EncodedAv1Packet, HardwareDevice,
@@ -14,7 +15,6 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
-use crate::video_scaler::VideoScaler;
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_TYPE, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
     DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020, DXGI_FORMAT_NV12, DXGI_FORMAT_P010,
@@ -425,8 +425,6 @@ impl GpuCapture {
         self.cached_metadata = None;
         self.scaler = None;
     }
-
-
 
     pub fn next_frame(
         &mut self,

@@ -96,8 +96,8 @@ impl ResolutionLadder {
     /// Returns the new size when the picture should change size now.
     pub fn update(&mut self, now: Instant) -> Option<(u32, u32)> {
         if std::mem::take(&mut self.skip_limited) && self.level + 1 < LEVELS.len() {
-            self.skip_floor[self.level] = self.target_bits_per_second * SKIP_RETURN_NUMERATOR
-                / SKIP_RETURN_DENOMINATOR;
+            self.skip_floor[self.level] =
+                self.target_bits_per_second * SKIP_RETURN_NUMERATOR / SKIP_RETURN_DENOMINATOR;
             self.level += 1;
             self.changed();
             return Some(self.size());
@@ -164,10 +164,22 @@ mod tests {
 
     #[test]
     fn starts_at_the_largest_size_the_bitrate_supports() {
-        assert_eq!(ResolutionLadder::new(DISPLAY, 120, 60_000_000).size(), DISPLAY);
-        assert_eq!(ResolutionLadder::new(DISPLAY, 120, 20_000_000).size(), (1920, 1080));
-        assert_eq!(ResolutionLadder::new(DISPLAY, 120, 5_000_000).size(), (960, 536));
-        assert_eq!(ResolutionLadder::new(DISPLAY, 120, 500_000).size(), (640, 360));
+        assert_eq!(
+            ResolutionLadder::new(DISPLAY, 120, 60_000_000).size(),
+            DISPLAY
+        );
+        assert_eq!(
+            ResolutionLadder::new(DISPLAY, 120, 20_000_000).size(),
+            (1920, 1080)
+        );
+        assert_eq!(
+            ResolutionLadder::new(DISPLAY, 120, 5_000_000).size(),
+            (960, 536)
+        );
+        assert_eq!(
+            ResolutionLadder::new(DISPLAY, 120, 500_000).size(),
+            (640, 360)
+        );
     }
 
     #[test]

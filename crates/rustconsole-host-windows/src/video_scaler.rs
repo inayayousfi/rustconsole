@@ -6,10 +6,11 @@ use windows::Win32::Foundation::{RECT, TRUE};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
     D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
-    ID3D11VideoContext1, ID3D11VideoDevice, ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator,
-    ID3D11VideoProcessorInputView, ID3D11VideoProcessorOutputView,
+    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
+    D3D11_VPIV_DIMENSION_TEXTURE2D, D3D11_VPOV_DIMENSION_TEXTURE2D, ID3D11Device,
+    ID3D11DeviceContext, ID3D11Texture2D, ID3D11VideoContext1, ID3D11VideoDevice,
+    ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
+    ID3D11VideoProcessorOutputView,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_COLOR_SPACE_TYPE, DXGI_RATIONAL};
 use windows::core::Interface;
@@ -61,8 +62,18 @@ impl VideoScaler {
         };
         // SAFETY: the processor belongs to this context and the rectangles are within both pictures.
         unsafe {
-            video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&whole(input)));
-            video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&whole(output)));
+            video_context.VideoProcessorSetStreamSourceRect(
+                &processor,
+                0,
+                true,
+                Some(&whole(input)),
+            );
+            video_context.VideoProcessorSetStreamDestRect(
+                &processor,
+                0,
+                true,
+                Some(&whole(output)),
+            );
             video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&whole(output)));
             video_context.VideoProcessorSetStreamColorSpace1(&processor, 0, color_space);
             video_context.VideoProcessorSetOutputColorSpace1(&processor, color_space);
@@ -83,7 +94,11 @@ impl VideoScaler {
         destination: &ID3D11Texture2D,
     ) -> windows::core::Result<()> {
         let source_key = source.as_raw() as usize;
-        if self.input.as_ref().is_none_or(|(key, _)| *key != source_key) {
+        if self
+            .input
+            .as_ref()
+            .is_none_or(|(key, _)| *key != source_key)
+        {
             let description = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
                 ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
                 ..Default::default()

@@ -52,11 +52,16 @@ pub fn run(path: &Path, skip_seconds: f64) -> Result<(), Box<dyn std::error::Err
     let stalls = gaps.iter().filter(|gap| **gap > 100_000.0).count();
     let first_full = rows
         .iter()
-        .find(|row| row.get("target").copied().unwrap_or(0.0) >= 0.9 * percentile(&mut target.clone(), 100))
+        .find(|row| {
+            row.get("target").copied().unwrap_or(0.0) >= 0.9 * percentile(&mut target.clone(), 100)
+        })
         .and_then(|row| row.get("t").copied())
         .unwrap_or(0.0);
     let millis = |micros: f64| micros / 1000.0;
-    println!("intervals          {} ({seconds:.1} s after {skip_seconds} s)", rows.len());
+    println!(
+        "intervals          {} ({seconds:.1} s after {skip_seconds} s)",
+        rows.len()
+    );
     println!(
         "encoded Mbit/s     mean {:.2}  p10 {:.2}  p50 {:.2}  max {:.2}",
         mean(&encoded) / 1e6,
