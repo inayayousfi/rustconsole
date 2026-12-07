@@ -104,6 +104,11 @@ zeroize = { version = "=1.8.1", features = ["std"] }
 ffmpeg-sys-next = { git = "https://github.com/inayayousfi/rust-ffmpeg-sys", rev = "68efca3e372409f7f0a73c33867b8dc5c96ab75f" }
 quinn-proto = { git = "https://github.com/quinn-rs/quinn", rev = "a708a979c291f6b2baf0141d3096f265353cbce1" }
 
+# Unoptimized, the FFmpeg binding's build script overflows the Windows main-thread stack while it
+# generates bindings from the FFmpeg 8.1 headers.
+[profile.dev.build-override]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 lto = "fat"
