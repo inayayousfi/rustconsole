@@ -14,7 +14,10 @@ pub const HEADER_SIZE: usize = 20;
 pub const MINIMUM_DATAGRAM_SIZE: usize = HEADER_SIZE + 1;
 pub const WARMUP_DURATION: Duration = Duration::from_secs(1);
 pub const MEASUREMENT_DURATION: Duration = Duration::from_secs(2);
-pub const DATAGRAM_SIZE: usize = 1_200;
+/// Heavy loss during the probe can make QUIC assume a path MTU black hole and fall back to its
+/// 1200-byte minimum packet, whose datagrams hold less than that after QUIC headers. Every probe
+/// datagram has the size announced at the start, so the size must fit that fallback.
+pub const DATAGRAM_SIZE: usize = 1_100;
 const MEASUREMENT_FLAG: u8 = 1;
 const SEND_BUFFER_DRAIN_LIMIT: Duration = Duration::from_millis(500);
 const MAXIMUM_RECEIVED_DATAGRAMS: usize = 100_000;
