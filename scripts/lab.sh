@@ -99,13 +99,14 @@ stream() {
 # suite: every scenario in scripts/lab-scenarios, plus a direct run, one after another.
 suite() {
   local seconds=${1:-60}
-  stream direct --seconds "$seconds"
+  # One failed run is a result too, so the suite goes on to the next scenario.
+  stream direct --seconds "$seconds" || true
   for file in "$root"/scripts/lab-scenarios/*.txt; do
     local name max
     name=$(basename "$file" .txt)
     # A scenario may name the user's bitrate cap in a "# max-mbps N" line.
     max=$(sed -n 's/^# max-mbps \([0-9.]*\).*/\1/p' "$file")
-    stream "$name" --scenario "$file" --seconds "$seconds" --max-mbps "${max:-100}"
+    stream "$name" --scenario "$file" --seconds "$seconds" --max-mbps "${max:-100}" || true
   done
 }
 
