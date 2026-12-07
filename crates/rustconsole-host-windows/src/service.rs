@@ -151,6 +151,12 @@ impl CaptureFreshnessMonitor {
 }
 
 #[cfg(windows)]
+fn development_event(_message: std::fmt::Arguments<'_>) {
+    #[cfg(feature = "development")]
+    crate::development_events::record(_message);
+}
+
+#[cfg(windows)]
 mod windows {
     use super::*;
     #[cfg(feature = "development")]
@@ -1770,10 +1776,13 @@ mod windows {
         let mut worker_audio_drops = 0_u64;
         let mut observed_worker_drops = stream.dropped_events();
         let mut capture_freshness = CaptureFreshnessMonitor::new(Instant::now());
+        #[cfg(feature = "development")]
+        crate::development_events::start_session();
         loop {
             loop {
                 match controls.try_recv() {
                     Ok(WorkerVideoControl::RequestKeyframe) => {
+                        development_event(format_args!("player asked for a keyframe"));
                         sender.require_keyframe();
                     }
                     Ok(WorkerVideoControl::ResendChunks(request)) => {
@@ -1804,6 +1813,10 @@ mod windows {
                                 .map_err(|_| "latency status response queue unavailable")?;
                         }
                         if let Some(change) = change {
+                            development_event(format_args!(
+                                "bitrate {} cause {:?} reason {:?}",
+                                change.target_bits_per_second, change.cause, change.reason
+                            ));
                             stream.set_bitrate(change.target_bits_per_second)?;
                         }
                     }
@@ -1820,9 +1833,11 @@ mod windows {
             let worker_drops = stream.dropped_events();
             if worker_drops > observed_worker_drops {
                 observed_worker_drops = worker_drops;
+                development_event(format_args!("worker queue dropped an event"));
                 sender.observe_worker_queue_drop();
             }
             if sender.keyframe_request_due(Instant::now()) {
+                development_event(format_args!("keyframe requested from encoder"));
                 stream.request_keyframe()?;
             }
             if enable_audio
@@ -1995,6 +2010,13 @@ mod windows {
                 }
             });
             let (abandoned, change) = sender.expire_late_frame(connection.rtt(), Instant::now());
+            if abandoned {
+                development_event(format_args!(
+                    "late frame abandoned rtt_ms {:.1} new target {:?}",
+                    connection.rtt().as_secs_f64() * 1e3,
+                    change.as_ref().map(|change| change.target_bits_per_second)
+                ));
+            }
             if let Some(change) = change {
                 stream.set_bitrate(change.target_bits_per_second)?;
             }
@@ -2040,11 +2062,19 @@ mod windows {
                                 stale_for.as_micros(),
                                 latest_input.pointer_sequence,
                             );
+                            development_event(format_args!("stale capture restarted"));
                             stream.restart_capture()?;
                             continue;
                         }
                         if !sender.accept_frame(sequence, keyframe) {
+                            development_event(format_args!("frame {sequence} refused, waiting for a keyframe"));
                             continue;
+                        }
+                        if keyframe {
+                            development_event(format_args!(
+                                "keyframe {sequence} bytes {}",
+                                payload.len()
+                            ));
                         }
                         let Some(maximum_datagram_size) = connection.max_datagram_size() else {
                             return Err("QUIC peer does not support datagrams".into());
@@ -2148,6 +2178,7 @@ mod windows {
                     }
                     Ok(false) => {}
                     Err(quinn::SendDatagramError::TooLarge) => {
+                        development_event(format_args!("datagram refused as too large"));
                         sender.refused_as_too_large(outgoing.kind);
                         if frame_chunk && let Some(record) = video_pending_diagnostic.take() {
                             submit_payload_digest(diagnostic_tx.as_ref(), record)?;

@@ -49,6 +49,7 @@ struct Recorder {
     clock_uncertainty: u64,
     last_capture: u64,
     last_decoded: Option<Instant>,
+    queue_drops: u64,
 }
 
 fn percentile(values: &mut [u64], percent: usize) -> u64 {
@@ -78,7 +79,7 @@ impl Recorder {
                 "\"encode_p50\":{},\"network_p50\":{},\"network_p99\":{},\"decode_p50\":{},\"decode_max\":{},\"decoder_queue_max\":{},",
                 "\"rtt\":{},\"capacity\":{},\"ceiling\":{},\"latency_ceiling\":{},",
                 "\"pressure_ppm\":{},\"lost\":{},\"late\":{},\"incomplete\":{},",
-                "\"overflows\":{},\"clock_uncertainty\":{}}}"
+                "\"overflows\":{},\"clock_uncertainty\":{},\"queue_drops\":{}}}"
             ),
             now.saturating_duration_since(self.started).as_secs_f64(),
             self.target,
@@ -108,6 +109,7 @@ impl Recorder {
             sample.map_or(0, |sample| sample.incomplete_frames),
             sample.map_or(0, |sample| sample.assembly_overflows),
             self.clock_uncertainty,
+            self.queue_drops,
         )?;
         self.output.flush()
     }
@@ -192,6 +194,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         clock_uncertainty: 0,
         last_capture: 0,
         last_decoded: None,
+        queue_drops: 0,
     }));
     let measurements = LatencyMeasurements::default();
     let audio_measurements = measurements.clone();
@@ -219,6 +222,12 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         StreamCallbacks {
             authenticated: |_| eprintln!("authenticated"),
             progress: move |progress| {
+                if let StreamProgress::AudioTransport(transport) = &progress {
+                    progress_recorder
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .queue_drops = transport.video_queue_drops;
+                }
                 if let StreamProgress::LatencyStatus(status) = progress {
                     let mut recorder = progress_recorder
                         .lock()

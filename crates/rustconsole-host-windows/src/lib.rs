@@ -15,6 +15,8 @@ mod credentials;
 #[cfg(windows)]
 mod desktop;
 #[cfg(all(windows, feature = "development"))]
+mod development_events;
+#[cfg(all(windows, feature = "development"))]
 mod development_input;
 #[cfg(all(windows, feature = "development"))]
 mod development_stages;

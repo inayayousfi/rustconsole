@@ -3,6 +3,7 @@
 
 mod relay;
 mod stream;
+mod summary;
 
 use clap::{Parser, Subcommand};
 use std::net::SocketAddr;
@@ -48,6 +49,13 @@ enum Command {
         #[arg(long)]
         seconds: u64,
     },
+    /// Print the figures that judge a stream recording.
+    Summary {
+        recording: PathBuf,
+        /// Seconds at the start to leave out, while the stream settles.
+        #[arg(long, default_value_t = 0.0)]
+        skip_seconds: f64,
+    },
 }
 
 fn main() -> ExitCode {
@@ -73,6 +81,10 @@ fn main() -> ExitCode {
             scenario,
             seconds,
         } => relay::run(listen, target, &scenario, seconds),
+        Command::Summary {
+            recording,
+            skip_seconds,
+        } => summary::run(&recording, skip_seconds),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
