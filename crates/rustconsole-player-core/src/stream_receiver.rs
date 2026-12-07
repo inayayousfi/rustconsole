@@ -27,6 +27,11 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+/// Assembled frames waiting for the decoder. Wi-Fi often delivers several frames at once after a
+/// short pause, and every frame is a reference for the next one, so dropping one here costs a
+/// keyframe and a visible freeze. Decoding takes well under a millisecond, so a backlog clears
+/// almost at once and adds no lasting delay.
+const ASSEMBLED_VIDEO_FRAMES: usize = 32;
 const KEYFRAME_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 const MISSING_CHUNK_CHECK_INTERVAL: Duration = Duration::from_millis(2);
 
@@ -781,7 +786,7 @@ where
         video: mut consume_video,
     } = consumers;
     let (send, mut receive) = control;
-    let frames = Arc::new(MediaQueue::new(2));
+    let frames = Arc::new(MediaQueue::new(ASSEMBLED_VIDEO_FRAMES));
     let audio_events = Arc::new(MediaQueue::new(AUDIO_QUEUE_PACKETS + 1));
     let diagnostic_events = Arc::new(MediaQueue::new(1024));
     let payload_digests = diagnostic_stream
