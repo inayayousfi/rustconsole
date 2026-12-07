@@ -53,7 +53,12 @@ switch ($Action) {
     'start' {
         Start-Service $Service
         Start-ScheduledTask -TaskName $Game
-        Start-Sleep -Seconds 3
+        # A player that connects before the host listens times out.
+        $deadline = (Get-Date).AddSeconds(20)
+        while (-not (Get-NetUDPEndpoint -LocalPort 47998 -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+        }
+        Start-Sleep -Seconds 1
         Get-Service $Service | ForEach-Object { "service $($_.Status)" }
         Get-Process rustconsole-test-game -ErrorAction SilentlyContinue | ForEach-Object { "game pid $($_.Id)" }
     }
