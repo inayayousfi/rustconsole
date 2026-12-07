@@ -36,6 +36,8 @@ pub mod service;
 mod session_controls;
 pub mod video_configuration;
 #[cfg(windows)]
+mod video_scaler;
+#[cfg(windows)]
 mod wgc_helper;
 #[cfg(windows)]
 mod worker;

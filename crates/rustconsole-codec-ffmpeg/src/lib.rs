@@ -1213,6 +1213,12 @@ impl Av1NvencEncoder {
     }
 
     #[cfg(windows)]
+    #[must_use]
+    pub const fn configuration(&self) -> Av1EncoderConfiguration {
+        self.configuration
+    }
+
+    #[cfg(windows)]
     pub fn encode_d3d11_texture(
         &mut self,
         texture: &ID3D11Texture2D,

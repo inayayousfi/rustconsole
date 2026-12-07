@@ -79,6 +79,8 @@ While a report shows loss, its delay neither cuts the bitrate nor sets a latency
 
 An encoder has a smallest possible frame for a given scene, so its output stops following a target below that size. The host then skips frames instead of exceeding the target. A frame is skipped while encoded data is more than 100 ms of the target ahead of the target rate, and that lead stops at one second of the target. An encoder within its target loses no frames.
 
+The host also encodes a smaller picture when the bitrate is low, and the player scales it up. It picks the largest of 1, 3/4, 1/2, 3/8 and 1/4 of the display size that keeps enough bits per pixel, leaves a size at once when the bitrate falls, and returns to a larger one only after the bitrate has allowed it for two seconds. When more than a tenth of the frames in one second are skipped, the picture is too large for the content at that bitrate: the host moves to the next smaller size and does not return until the bitrate has risen by half. Each size change opens a new encoder, which starts with a keyframe.
+
 ## Session termination
 
 After minimum bitrate takes effect and settles, five seconds of uninterrupted reports above the client's maximum delay for any one active channel ends the session. Delay above the budget but within that maximum keeps reducing bitrate without ending the session, because on a slow link one frame's transfer alone can exceed the budget. A healthy or missing measurement for that channel, a report gap longer than two seconds, or a bitrate change resets its failure timer.

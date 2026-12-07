@@ -781,6 +781,12 @@ fn run_video_stream(
     if diagnostics {
         encoder.enable_av1_quality_diagnostics()?;
     }
+    let mut resolution = rustconsole_host_core::video_resolution::ResolutionLadder::new(
+        encoder.display_size(),
+        frames_per_second,
+        bitrate_bits_per_second,
+    );
+    encoder.set_output_size(resolution.size())?;
     if let Err(error) = encoder.restart_capture() {
         if report_video_reconfiguration(error.as_ref(), events)? {
             return Ok(StreamExit::Continue);
@@ -823,6 +829,7 @@ fn run_video_stream(
                 WorkerCommand::SetVideoBitrate(bitrate) => {
                     encoder.set_bitrate(bitrate)?;
                     pacer.set_target_bitrate(bitrate, Instant::now());
+                    resolution.set_target(bitrate);
                 }
                 WorkerCommand::SetVideoFrameDivisor(divisor) => pacer.set_frame_divisor(divisor)?,
                 WorkerCommand::RequestVideoKeyframe => encoder.request_keyframe()?,
@@ -841,13 +848,18 @@ fn run_video_stream(
             }
         }
 
+        if let Some(size) = resolution.update(Instant::now()) {
+            encoder.set_output_size(size)?;
+        }
         let wait = pacer.wait_duration(Instant::now());
         if !wait.is_zero() {
             thread::sleep(wait);
         }
         let frame_started = Instant::now();
         let encode_started_at_micros = clock.now()?;
-        let result = if pacer.should_encode(frame_started) {
+        let encode = pacer.should_encode(frame_started);
+        resolution.observe_frame(!encode, frame_started);
+        let result = if encode {
             encoder.encode_next_frame(frame_period)
         } else {
             encoder.skip_next_frame(frame_period).map(|()| None)

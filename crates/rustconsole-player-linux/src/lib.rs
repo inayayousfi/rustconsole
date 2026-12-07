@@ -428,7 +428,17 @@ pub fn stream_quic_video(
                 let decoder_queue_duration = transport
                     .assembled_at
                     .map(|assembled_at| decode_started.saturating_duration_since(assembled_at));
-                let decoded = decoder.decode_packet(&frame.payload)?;
+                let decoded = match decoder.decode_packet(&frame.payload) {
+                    Ok(decoded) => decoded,
+                    // The host changes the picture size with a keyframe. FFmpeg's VA-API AV1
+                    // decoder does not rebuild its hardware context for a new size, so a keyframe
+                    // it rejects gets a fresh decoder; nothing before a keyframe is needed.
+                    Err(_) if frame.keyframe => {
+                        decoder = Av1VaApiDecoder::open(&device)?;
+                        decoder.decode_packet(&frame.payload)?
+                    }
+                    Err(error) => return Err(error.into()),
+                };
                 let decode_duration = decode_started.elapsed();
                 let decoded_at = latency_diagnostics.then(Instant::now);
                 match decoded {

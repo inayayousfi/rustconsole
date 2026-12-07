@@ -14,7 +14,11 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
     D3D11_USAGE_STAGING, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
+use crate::video_scaler::VideoScaler;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_COLOR_SPACE_TYPE, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
+    DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020, DXGI_FORMAT_NV12, DXGI_FORMAT_P010,
+};
 use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_WAIT_TIMEOUT};
 use windows::core::{HRESULT, Interface};
 
@@ -137,6 +141,36 @@ impl fmt::Display for VideoReconfigurationRequired {
 
 impl std::error::Error for VideoReconfigurationRequired {}
 
+impl GpuVideoPipeline<Av1NvencEncoder> {
+    #[must_use]
+    pub const fn display_size(&self) -> (u32, u32) {
+        self.capture.display_size()
+    }
+
+    /// Encodes later frames at `size`. NVENC cannot change its picture size in place, so this
+    /// opens a new encoder, which starts with a keyframe.
+    pub fn set_output_size(&mut self, size: (u32, u32)) -> Result<(), Box<dyn std::error::Error>> {
+        let mut configuration = self.encoder.configuration();
+        if (configuration.width, configuration.height) == size {
+            return Ok(());
+        }
+        configuration.width = size.0;
+        configuration.height = size.1;
+        configuration.bitrate_bits_per_second = self.bitrate_bits_per_second;
+        let hardware = HardwareDevice::from_d3d11_device(&self.device)
+            .map_err(|error| format!("FFmpeg D3D11 device import failed: {error}"))?;
+        self.encoder = Av1NvencEncoder::open(&hardware, configuration)
+            .map_err(|error| format!("NVENC AV1 encoder reopening failed: {error}"))?;
+        self.capture.set_output_size(size);
+        self.pending_metadata.clear();
+        if let Some(quality) = self.quality.as_mut() {
+            quality.sources.clear();
+            quality.previous_source = None;
+        }
+        Ok(())
+    }
+}
+
 pub struct GpuVideoPipeline<E = Av1NvencEncoder> {
     capture: GpuCapture,
     device: ID3D11Device,
@@ -153,6 +187,11 @@ pub struct GpuCapture {
     context: ID3D11DeviceContext,
     cached_texture: Option<ID3D11Texture2D>,
     cached_metadata: Option<CaptureMetadata>,
+    display: (u32, u32),
+    refresh_rate: u32,
+    color_space: DXGI_COLOR_SPACE_TYPE,
+    output_size: (u32, u32),
+    scaler: Option<VideoScaler>,
 }
 
 pub struct CapturedGpuFrame<'a> {
@@ -343,16 +382,51 @@ where
 
 impl GpuCapture {
     pub fn from_prepared(prepared: PreparedGpuCapture) -> Result<Self, Box<dyn std::error::Error>> {
-        let PreparedGpuCapture { bridge, device, .. } = prepared;
+        let PreparedGpuCapture {
+            bridge,
+            device,
+            configuration,
+        } = prepared;
         let context = unsafe { device.GetImmediateContext()? };
+        let display = (configuration.width, configuration.height);
         Ok(Self {
             bridge,
             device,
             context,
             cached_texture: None,
             cached_metadata: None,
+            display,
+            refresh_rate: configuration.refresh_rate,
+            color_space: match configuration.color {
+                crate::video_configuration::ColorDescription::Bt709Limited => {
+                    DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709
+                }
+                crate::video_configuration::ColorDescription::Bt2020PqLimited => {
+                    DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020
+                }
+            },
+            output_size: display,
+            scaler: None,
         })
     }
+
+    #[must_use]
+    pub const fn display_size(&self) -> (u32, u32) {
+        self.display
+    }
+
+    /// Later frames come out at `size`, scaled from the display.
+    pub fn set_output_size(&mut self, size: (u32, u32)) {
+        if size == self.output_size {
+            return;
+        }
+        self.output_size = size;
+        self.cached_texture = None;
+        self.cached_metadata = None;
+        self.scaler = None;
+    }
+
+
 
     pub fn next_frame(
         &mut self,
@@ -373,6 +447,8 @@ impl GpuCapture {
                     let mut description = D3D11_TEXTURE2D_DESC::default();
                     unsafe { lease.texture.GetDesc(&mut description) };
                     description.MiscFlags = 0;
+                    description.Width = self.output_size.0;
+                    description.Height = self.output_size.1;
                     let mut texture = None;
                     unsafe {
                         self.device
@@ -386,10 +462,29 @@ impl GpuCapture {
                     accumulated_frames: lease.accumulated_frames,
                     protected_content_masked: lease.protected_content_masked,
                 };
-                unsafe {
-                    self.context
-                        .CopyResource(self.cached_texture.as_ref().unwrap(), &lease.texture)
-                };
+                let destination = self
+                    .cached_texture
+                    .as_ref()
+                    .ok_or("video frame cache is unavailable")?;
+                if self.output_size == self.display {
+                    unsafe { self.context.CopyResource(destination, &lease.texture) };
+                } else {
+                    if self.scaler.is_none() {
+                        self.scaler = Some(VideoScaler::new(
+                            &self.device,
+                            &self.context,
+                            self.display,
+                            self.output_size,
+                            self.refresh_rate,
+                            self.color_space,
+                        )?);
+                    }
+                    self.scaler
+                        .as_mut()
+                        .unwrap()
+                        .scale(&lease.texture, destination)
+                        .map_err(|error| format!("video scaling failed: {error}"))?;
+                }
                 let timings = (
                     lease.capture_acquisition_micros,
                     lease.cross_adapter_copy_micros,
@@ -443,10 +538,10 @@ impl GpuCapture {
                 cause: self.bridge.reconfiguration_cause(),
             }));
         };
-        let texture = self
-            .cached_texture
-            .as_ref()
-            .ok_or("video frame cache is unavailable")?;
+        // A size change drops the cache, so a capture that brought no new image has nothing to show.
+        let Some(texture) = self.cached_texture.as_ref() else {
+            return Ok(None);
+        };
 
         Ok(Some(CapturedGpuFrame {
             texture,
