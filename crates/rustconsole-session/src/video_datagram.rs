@@ -176,6 +176,11 @@ const PARTIAL_FRAMES: usize = 2;
 const RESEND_PARTIAL_FRAMES: usize = 8;
 /// A repair needs one gap, one round trip, and a little scheduling time.
 const RESEND_MINIMUM_BUDGET: Duration = Duration::from_millis(50);
+/// A loss episode often swallows the first repair too, so a held frame waits long enough for a
+/// second request: detection, two retry intervals and one round trip. A frame that still fails
+/// costs a keyframe and a freeze far longer than this wait.
+const RESEND_DETECTION_ALLOWANCE: Duration = Duration::from_millis(20);
+const RESEND_MAXIMUM_BUDGET: Duration = Duration::from_millis(120);
 const RESEND_RETRY_MARGIN: Duration = Duration::from_millis(5);
 /// The host sends a frame's chunks back to back, so this much quiet means the rest were lost.
 const FRAME_TAIL_QUIET: Duration = Duration::from_millis(4);
@@ -366,9 +371,7 @@ impl VideoFrameAssembler {
         let Some(resend) = &mut self.resend else {
             return Vec::new();
         };
-        let retry = round_trip_time
-            .saturating_mul(2)
-            .saturating_add(RESEND_RETRY_MARGIN);
+        let retry = resend_retry_interval(round_trip_time);
         let due = |requested: Option<Instant>| {
             requested.is_none_or(|at| now.saturating_duration_since(at) >= retry)
         };
@@ -581,6 +584,7 @@ impl VideoFrameAssembler {
         };
         dependency_lost = !partial.header.keyframe && (dependency_lost || skipped_frames != 0);
         self.stats.skipped_frames = self.stats.skipped_frames.saturating_add(skipped_frames);
+        let arrival_rate = arrival_rate(&partial);
         let mut payload = Vec::with_capacity(partial.header.frame_size);
         for chunk in partial.chunks {
             payload.extend_from_slice(&chunk.unwrap());
@@ -597,6 +601,9 @@ impl VideoFrameAssembler {
             u64::try_from(progress.elapsed.as_micros()).unwrap_or(u64::MAX);
         self.stats.last_assembly_budget_micros =
             u64::try_from(progress.budget.as_micros()).unwrap_or(u64::MAX);
+        if let Some(rate) = arrival_rate {
+            self.stats.last_frame_arrival_bits_per_second = rate;
+        }
         let frame = VideoFramePayload {
             sequence: partial.header.sequence,
             captured_at_micros: partial.header.captured_at,
@@ -632,7 +639,12 @@ impl VideoFrameAssembler {
     fn frame_budget(&self, round_trip_time: Duration) -> Duration {
         let budget = assembly_deadline(self.frame_period, round_trip_time);
         if self.resend.is_some() {
-            budget.max(RESEND_MINIMUM_BUDGET)
+            let two_attempts = RESEND_DETECTION_ALLOWANCE
+                + resend_retry_interval(round_trip_time).saturating_mul(2)
+                + round_trip_time;
+            budget
+                .max(RESEND_MINIMUM_BUDGET)
+                .max(two_attempts.min(RESEND_MAXIMUM_BUDGET))
         } else {
             budget
         }
@@ -702,6 +714,10 @@ pub struct VideoAssemblyStats {
     pub incomplete_frames: u64,
     pub last_completed_assembly_micros: u64,
     pub last_assembly_budget_micros: u64,
+    /// Rate at which the newest measurable frame arrived, from its first chunk to its last. The
+    /// host sends a frame as one burst, so this is the rate of the narrowest link on the path.
+    /// Zero until a frame large enough to measure arrives without a repair.
+    pub last_frame_arrival_bits_per_second: u64,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -709,6 +725,32 @@ pub struct AssemblyResult {
     pub frame: Option<VideoFramePayload>,
     pub dependency_lost: bool,
     pub progress: Option<FrameAssemblyProgress>,
+}
+
+/// A repair answers within one round trip, plus the host's queue.
+fn resend_retry_interval(round_trip_time: Duration) -> Duration {
+    round_trip_time
+        .saturating_mul(3)
+        .checked_div(2)
+        .unwrap_or_default()
+        .saturating_add(RESEND_RETRY_MARGIN)
+}
+
+/// Frames with fewer chunks arrive too close together for the spread to mean anything.
+const ARRIVAL_RATE_MINIMUM_CHUNKS: usize = 8;
+
+fn arrival_rate(frame: &PartialFrame) -> Option<u64> {
+    let chunks = frame.header.chunk_count;
+    if chunks < ARRIVAL_RATE_MINIMUM_CHUNKS || frame.resend_requested_at.is_some() {
+        return None;
+    }
+    let spread = frame.last_chunk_at.saturating_duration_since(frame.started);
+    if spread < Duration::from_micros(100) {
+        return None;
+    }
+    // The first chunk starts the clock, so only the chunks after it count.
+    let bits = (frame.header.frame_size as u128) * 8 * (chunks as u128 - 1) / chunks as u128;
+    u64::try_from(bits * 1_000_000 / spread.as_micros()).ok()
 }
 
 #[must_use]
@@ -833,7 +875,7 @@ mod tests {
         // The link keeps delivering, so this is loss and not silence.
         let mut later = now;
         let mut result = None;
-        for chunk in third.iter().cycle().take(12) {
+        for chunk in third.iter().cycle().take(16) {
             later += Duration::from_millis(5);
             result = Some(assembler.push(chunk, later, RTT).unwrap());
             if result.as_ref().is_some_and(|result| result.dependency_lost) {

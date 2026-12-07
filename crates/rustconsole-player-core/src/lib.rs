@@ -917,6 +917,7 @@ pub struct VideoStreamSample {
     pub assembly_overflows: u64,
     pub completed_frames: u64,
     pub incomplete_frames: u64,
+    pub frame_arrival_bits_per_second: u64,
 }
 
 impl VideoStreamSample {
@@ -936,6 +937,7 @@ impl VideoStreamSample {
             assembly_overflows: transport.assembly.assembly_overflows,
             completed_frames: transport.assembly.completed_frames,
             incomplete_frames: transport.assembly.incomplete_frames,
+            frame_arrival_bits_per_second: transport.assembly.last_frame_arrival_bits_per_second,
         }
     }
 }

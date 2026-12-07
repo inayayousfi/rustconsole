@@ -41,7 +41,7 @@ When the absolute limit leaves no allowance above baseline, pressure is observed
 
 ## Bitrate limit and recovery
 
-A session starts at 70% of the capacity measured by the startup probe, and that measurement is the first limit. Only one controller governs rate: the QUIC transport uses a fixed window, so video is never held back by a second control loop.
+A session starts at 70% of the capacity measured by the startup probe, and that measurement is the first limit. The probe never sends faster than the user's maximum, so a probe that reaches 90% of that maximum starts the session at the maximum. Only one controller governs rate: the QUIC transport uses a fixed window, so video is never held back by a second control loop.
 
 Two consecutive excessive-delay reports cut bitrate by 25%, or by 4% for the first cut of an incident close to the latency limit. A further cut within eight seconds needs 25% more pressure than the previous cut, because delay that a cut did not reduce may have another cause. The first cut of an incident records the bitrate as the latency limit. Further cuts within 10 seconds belong to the same incident and leave the limit unchanged, because a stall at the source says nothing about the link. Delivery and sender-pressure responses stay active alongside delay.
 
@@ -67,7 +67,7 @@ The host remembers the highest bitrate it held for 20 seconds without a cut. Whe
 
 ## Loss on the link
 
-When both ends support it, the player asks the host to send missing chunks again and holds newer frames until the repair arrives, for about 50 ms and at most 8 frames. The host keeps its 16 newest frames for this and limits resends to a quarter of the target, with a floor of 2 Mbit/s. A repaired frame counts as neither lost nor late, so repaired loss never lowers the bitrate. Requests travel as datagrams, because a reliable stream would hold them behind its retransmission timer. A player cannot ask for a frame it never heard of, so at low frame rates the host repeats a frame's last chunk 20 ms later to announce it.
+When both ends support it, the player asks the host to send missing chunks again and holds newer frames until the repair arrives, at most 8 frames. A frame waits long enough for a second request when the first repair is lost too: at least 50 ms, at most 120 ms. The host keeps its 16 newest frames for this and limits resends to a quarter of the target, with a floor of 2 Mbit/s. A repaired frame counts as neither lost nor late, so repaired loss never lowers the bitrate. Requests travel as datagrams, because a reliable stream would hold them behind its retransmission timer. A player cannot ask for a frame it never heard of, so at low frame rates the host repeats a frame's last chunk 20 ms later to announce it.
 
 A keyframe depends on nothing before it. The player therefore releases a complete keyframe at once, stops waiting for older frames, and does not treat the frames the host skipped before it as a loss.
 
