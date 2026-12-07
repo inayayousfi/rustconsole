@@ -1,0 +1,4 @@
+# Capacity falls from 40 to 15 Mbit/s for 20 seconds, then returns.
+0 40 10 1 0
+20 15 10 1 0
+40 40 10 1 0

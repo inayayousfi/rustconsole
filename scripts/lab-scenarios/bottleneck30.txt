@@ -1,0 +1,3 @@
+# A steady 30 Mbit/s bottleneck with a router buffer, 10 ms added delay.
+# seconds rate_megabits delay_milliseconds jitter_milliseconds loss_percent
+0 30 10 1 0

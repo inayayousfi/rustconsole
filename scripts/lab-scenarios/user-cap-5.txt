@@ -1,0 +1,3 @@
+# The user caps the stream at 5 Mbit/s over a 50 Mbit/s remote path.
+# max-mbps 5
+0 50 15 3 0

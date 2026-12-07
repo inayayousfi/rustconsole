@@ -36,6 +36,9 @@ enum Command {
         maximum_delay_milliseconds: u64,
         #[arg(long, default_value_t = 120)]
         frames_per_second: u16,
+        /// Also write one line per frame to this file.
+        #[arg(long)]
+        frames_output: Option<PathBuf>,
     },
     /// Forward UDP between a player and a host through a scripted bad network.
     Relay {
@@ -67,6 +70,7 @@ fn main() -> ExitCode {
             maximum_megabits,
             maximum_delay_milliseconds,
             frames_per_second,
+            frames_output,
         } => stream::run(stream::Options {
             address,
             seconds,
@@ -74,6 +78,7 @@ fn main() -> ExitCode {
             maximum_bitrate_bits_per_second: maximum_megabits * 1_000_000,
             maximum_delay_micros: maximum_delay_milliseconds * 1_000,
             frames_per_second,
+            frames_output,
         }),
         Command::Relay {
             listen,

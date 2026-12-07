@@ -11,7 +11,8 @@ config="$root/.lab/config"
 : "${LAB_WINDOWS_WORKSPACE:?set LAB_WINDOWS_WORKSPACE (Windows folder for the copy) in .lab/config}"
 LAB_RELAY_PORT=${LAB_RELAY_PORT:-47997}
 runs="$root/.lab/runs"
-lab="$root/target/release/rustconsole-lab"
+# LAB_BINARY runs another build of the lab, for example to compare two player versions.
+lab="${LAB_BINARY:-$root/target/release/rustconsole-lab}"
 
 # Runs a PowerShell script on the Windows host. Encoding keeps multi-line scripts and
 # quotes intact through SSH.
@@ -44,6 +45,7 @@ sync() {
 }
 
 build_lab() {
+  [[ -n ${LAB_BINARY:-} ]] && return
   (cd "$root" && cargo build --release --locked -q -p rustconsole-lab)
 }
 
@@ -77,7 +79,8 @@ stream() {
   fi
   "$lab" stream --address "$address" --seconds "$seconds" --output "$output" \
     --maximum-megabits "$max_mbps" --frames-per-second "$fps" \
-    --maximum-delay-milliseconds "$max_delay" 2>"${output%.jsonl}.player.log" || {
+    --maximum-delay-milliseconds "$max_delay" --frames-output "${output%.jsonl}.frames" \
+    2>"${output%.jsonl}.player.log" || {
     echo "stream failed; last player log lines:" >&2
     tail -5 "${output%.jsonl}.player.log" >&2
   }

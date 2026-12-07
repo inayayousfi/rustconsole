@@ -21,6 +21,7 @@ pub struct Options {
     pub maximum_bitrate_bits_per_second: u64,
     pub maximum_delay_micros: u64,
     pub frames_per_second: u16,
+    pub frames_output: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -35,6 +36,7 @@ struct Interval {
     packetized_to_assembled: Vec<u64>,
     decode: Vec<u64>,
     decoder_queue: Vec<u64>,
+    arrival_rate: Vec<u64>,
 }
 
 struct Recorder {
@@ -50,6 +52,10 @@ struct Recorder {
     last_capture: u64,
     last_decoded: Option<Instant>,
     queue_drops: u64,
+    width: u32,
+    height: u32,
+    /// One line per frame: decode time since start, network delay, size, keyframe.
+    frames: Option<BufWriter<File>>,
 }
 
 fn percentile(values: &mut [u64], percent: usize) -> u64 {
@@ -79,7 +85,7 @@ impl Recorder {
                 "\"encode_p50\":{},\"network_p50\":{},\"network_p99\":{},\"decode_p50\":{},\"decode_max\":{},\"decoder_queue_max\":{},",
                 "\"rtt\":{},\"capacity\":{},\"ceiling\":{},\"latency_ceiling\":{},",
                 "\"pressure_ppm\":{},\"lost\":{},\"late\":{},\"incomplete\":{},",
-                "\"overflows\":{},\"clock_uncertainty\":{},\"queue_drops\":{}}}"
+                "\"overflows\":{},\"clock_uncertainty\":{},\"queue_drops\":{},\"arrival_p50\":{},\"arrival_p10\":{},\"width\":{},\"height\":{}}}"
             ),
             now.saturating_duration_since(self.started).as_secs_f64(),
             self.target,
@@ -110,6 +116,10 @@ impl Recorder {
             sample.map_or(0, |sample| sample.assembly_overflows),
             self.clock_uncertainty,
             self.queue_drops,
+            percentile(&mut interval.arrival_rate, 50),
+            percentile(&mut interval.arrival_rate, 10),
+            self.width,
+            self.height,
         )?;
         self.output.flush()
     }
@@ -121,6 +131,8 @@ impl Recorder {
         decoded_at: Instant,
     ) -> std::io::Result<()> {
         self.target = frame.target_bitrate_bits_per_second;
+        self.width = frame.frame.width();
+        self.height = frame.frame.height();
         self.interval.frames += 1;
         if let Some(last) = self.last_decoded.replace(decoded_at) {
             let gap = decoded_at.saturating_duration_since(last).as_micros() as u64;
@@ -166,6 +178,16 @@ impl Recorder {
             self.interval
                 .packetized_to_assembled
                 .push(u64::try_from(network).unwrap_or(0));
+            if let Some(frames) = self.frames.as_mut() {
+                writeln!(
+                    frames,
+                    "{} {} {} {}",
+                    decoded_at.saturating_duration_since(self.started).as_micros(),
+                    network,
+                    frame.encoded_frame_bytes,
+                    u8::from(frame.sequence == 0)
+                )?;
+            }
             self.clock_uncertainty = clock.uncertainty_micros;
         }
         measurements.video_presentation(
@@ -195,6 +217,12 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
         last_capture: 0,
         last_decoded: None,
         queue_drops: 0,
+        width: 0,
+        height: 0,
+        frames: match &options.frames_output {
+            Some(path) => Some(BufWriter::new(File::create(path)?)),
+            None => None,
+        },
     }));
     let measurements = LatencyMeasurements::default();
     let audio_measurements = measurements.clone();
@@ -241,6 +269,16 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
                 recorder.interval.keyframes += u64::from(sample.keyframe);
+                if sample.frame_arrival_bits_per_second != 0
+                    && recorder.latest.is_none_or(|latest| {
+                        latest.frame_arrival_bits_per_second != sample.frame_arrival_bits_per_second
+                    })
+                {
+                    recorder
+                        .interval
+                        .arrival_rate
+                        .push(sample.frame_arrival_bits_per_second);
+                }
                 recorder.latest = Some(sample);
             },
             audio: move |event| {
