@@ -100,6 +100,9 @@ const SUDDEN_RECEIVER_LOSS_PERCENT: u128 = 10;
 const SEVERE_INCOMPLETE_FRAMES: u64 = 2;
 /// Repaired loss below this share of chunks, in thousandths, is too rare to act on.
 const REPAIR_LOSS_MINIMUM_PERMILLE: u64 = 1;
+/// A wireless stall makes the player ask again for a few chunks that still arrive. At a low
+/// bitrate those few are a large share of a report, so fewer requests than this never count.
+const REPAIR_LOSS_MINIMUM_CHUNKS: u64 = 8;
 /// Loss that stays at every bitrate, such as radio noise, is the background. A bitrate too high
 /// for the path loses clearly more than that, so only loss this many times the background counts.
 const REPAIR_LOSS_BACKGROUND_FACTOR: u64 = 2;
@@ -294,11 +297,16 @@ impl AdaptiveBitrateController {
         }
         let permille = requested_chunks.saturating_mul(1_000) / sent_chunks;
         let background = self.repair_loss_permille.iter().min().copied().unwrap_or(0);
-        if self.repair_loss_permille.len() == REPAIR_LOSS_BACKGROUND_REPORTS {
+        // Until the background is known, any loss could be background.
+        let background_known = self.repair_loss_permille.len() == REPAIR_LOSS_BACKGROUND_REPORTS;
+        if background_known {
             self.repair_loss_permille.pop_front();
         }
         self.repair_loss_permille.push_back(permille);
-        permille >= REPAIR_LOSS_MINIMUM_PERMILLE.max(background * REPAIR_LOSS_BACKGROUND_FACTOR + 1)
+        background_known
+            && requested_chunks >= REPAIR_LOSS_MINIMUM_CHUNKS
+            && permille
+                >= REPAIR_LOSS_MINIMUM_PERMILLE.max(background * REPAIR_LOSS_BACKGROUND_FACTOR + 1)
     }
 
     #[must_use]
@@ -1982,8 +1990,8 @@ mod tests {
         let mut controller = AdaptiveBitrateController::new(100_000_000);
         controller.target_bits_per_second = 40_000_000;
         let mut changes = Vec::new();
-        for report in 1..=6 {
-            let requested = if report <= 4 { 0 } else { 15 };
+        for report in 1..=12 {
+            let requested = if report <= 10 { 0 } else { 15 };
             changes.push(controller.observe_with_recovery(
                 path(200_000_000),
                 repaired(report, requested),
@@ -1991,9 +1999,9 @@ mod tests {
             ));
         }
 
-        assert_eq!(changes[4], None);
+        assert_eq!(changes[10], None);
         assert_eq!(
-            changes[5].unwrap().cause,
+            changes[11].unwrap().cause,
             VideoBitrateChangeCause::MildDegradation
         );
     }
@@ -2014,6 +2022,24 @@ mod tests {
 
         assert_eq!(cuts, 1);
         assert_eq!(controller.target_bits_per_second(), 27_000_000);
+    }
+
+    #[test]
+    fn a_few_chunks_asked_again_at_a_low_bitrate_do_not_count() {
+        let mut controller = AdaptiveBitrateController::new(5_000_000);
+        controller.target_bits_per_second = 5_000_000;
+        for report in 1..=20_u64 {
+            let requested = if report <= 10 { 0 } else { (report - 10) * 3 };
+            let delivery = VideoDeliveryReport {
+                sent_chunks: report * 260,
+                repair_requested_chunks: requested,
+                ..delivery(report * 300_000)
+            };
+            assert_eq!(
+                controller.observe_with_recovery(path(200_000_000), delivery, false),
+                None
+            );
+        }
     }
 
     #[test]
