@@ -31,6 +31,10 @@ use std::time::{Duration, Instant};
 /// short pause, and every frame is a reference for the next one, so dropping one here costs a
 /// keyframe and a visible freeze. Decoding takes well under a millisecond, so a backlog clears
 /// almost at once and adds no lasting delay.
+const REPORT_INTERVAL: Duration = Duration::from_millis(500);
+/// Failed frames that send a report before the interval ends.
+const EARLY_REPORT_INCOMPLETE_FRAMES: u64 = 2;
+const EARLY_REPORT_SPACING: Duration = Duration::from_millis(150);
 const ASSEMBLED_VIDEO_FRAMES: usize = 32;
 const KEYFRAME_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 const MISSING_CHUNK_CHECK_INTERVAL: Duration = Duration::from_millis(2);
@@ -893,6 +897,7 @@ where
             let mut ticks = tokio::time::interval(frame_period);
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut last_report = Instant::now();
+            let mut reported_incomplete_frames = 0_u64;
             let mut delivery_watch = VideoDeliveryWatch::default();
             let mut last_keyframe = Instant::now() - KEYFRAME_RETRY_INTERVAL;
             let input_generation = 1;
@@ -1043,8 +1048,14 @@ where
                                 reader_request.store(false, Ordering::Release);
                                 last_keyframe = Instant::now();
                             }
-                            if last_report.elapsed() >= Duration::from_millis(500) {
-                                let stats = receiver.video.stats();
+                            let stats = receiver.video.stats();
+                            // Frames failing in a row mean the link just lost capacity, and every
+                            // frame sent at the old rate until the host hears of it fails too.
+                            let frames_failing = stats.incomplete_frames
+                                >= reported_incomplete_frames.saturating_add(EARLY_REPORT_INCOMPLETE_FRAMES)
+                                && last_report.elapsed() >= EARLY_REPORT_SPACING;
+                            if frames_failing || last_report.elapsed() >= REPORT_INTERVAL {
+                                reported_incomplete_frames = stats.incomplete_frames;
                                 if delivery_watch.undeliverable(stats.completed_frames, stats.incomplete_frames, Instant::now()) {
                                     return Err("Session ended because the network stayed too poor to deliver any complete video frame for 10 seconds.".to_owned());
                                 }
