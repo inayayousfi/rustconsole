@@ -23,7 +23,14 @@ windows() {
 }
 
 windows_script() {
-  windows "& '$LAB_WINDOWS_WORKSPACE\\scripts\\lab-windows.ps1' -Action $1"
+  windows "& '$LAB_WINDOWS_WORKSPACE\\scripts\\lab-windows.ps1' -Action $1 ${2:+-Name $2}"
+}
+
+# save NAME keeps a copy of the built host; use NAME runs that copy, to compare versions without
+# rebuilding.
+kept_host() {
+  [[ ${2:-} =~ ^[A-Za-z0-9_-]+$ ]] || { echo "usage: scripts/lab.sh $1 NAME" >&2; exit 2; }
+  windows_script "$1" "$2"
 }
 
 sync() {
@@ -108,11 +115,13 @@ case ${1:-} in
   start) windows_script start ;;
   stop) windows_script stop ;;
   status) windows_script status ;;
+  save) kept_host save "${2:-}" ;;
+  use) kept_host use "${2:-}" && windows_script start ;;
   up) sync && windows_script build && windows_script start ;;
   stream) shift; stream "$@" ;;
   suite) shift; suite "$@" ;;
   *)
-    echo "usage: scripts/lab.sh up|sync|build|start|stop|status|stream NAME [options]|suite [SECONDS]" >&2
+    echo "usage: scripts/lab.sh up|sync|build|start|stop|status|save NAME|use NAME|stream NAME [options]|suite [SECONDS]" >&2
     exit 2
     ;;
 esac

@@ -10,6 +10,8 @@ The lab measures a real stream from a Windows development host on a Linux machin
 
 `scripts/lab.sh suite` runs a direct stream and every scenario in turn. `scripts/lab.sh stop` stops the development host and the test game.
 
+The link between the machines changes from one minute to the next, so one run of each version proves little. To compare versions, `scripts/lab.sh save NAME` keeps a copy of the built host and `scripts/lab.sh use NAME` runs that copy, so runs of two versions can alternate without a rebuild. `LAB_BINARY` runs another build of `rustconsole-lab` on the player side.
+
 The development host also writes `C:\ProgramData\RustConsole\development-events.txt`, a timestamped list of keyframes, abandoned frames and bitrate changes for the latest session, and `development-stages.txt`, the median time of each capture and encode stage.
 
 ## Setup

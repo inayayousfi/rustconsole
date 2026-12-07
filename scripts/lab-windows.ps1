@@ -6,8 +6,10 @@
 # scheduled task RustConsoleLabGame starts the test game on the interactive desktop.
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('build', 'start', 'stop', 'status')]
-    [string]$Action
+    [ValidateSet('build', 'start', 'stop', 'status', 'save', 'use')]
+    [string]$Action,
+    # For save and use: the name of a kept copy of the development host.
+    [string]$Name
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,6 +58,17 @@ switch ($Action) {
         Get-Process rustconsole-test-game -ErrorAction SilentlyContinue | ForEach-Object { "game pid $($_.Id)" }
     }
     'stop' { Stop-Lab; 'stopped' }
+    'save' {
+        $saved = Join-Path $Run 'saved'
+        New-Item -ItemType Directory -Force $saved | Out-Null
+        Copy-Item (Join-Path $Run 'rustconsole-host.exe') (Join-Path $saved "$Name.exe") -Force
+        "saved $Name"
+    }
+    'use' {
+        Stop-Lab
+        Copy-Item (Join-Path $Run "saved\$Name.exe") (Join-Path $Run 'rustconsole-host.exe') -Force
+        "using $Name"
+    }
     'status' {
         Get-Service $Service | ForEach-Object { "service $($_.Status)" }
         Get-Process rustconsole-test-game -ErrorAction SilentlyContinue | ForEach-Object { "game pid $($_.Id)" }
